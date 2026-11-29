@@ -5,9 +5,23 @@ import { contact } from '../data/site.js'
 
 const emptyForm = { name: '', email: '', address: '', message: '', company: '' }
 
-// The form talks to the Java contact service. Set VITE_CONTACT_API_URL to its
-// address (e.g. https://frost-contact-api.onrender.com/api/contact) at build time.
+// Two ways to deliver the message:
+//  1. Web3Forms (default, no server needed): paste your free access key below, or set
+//     VITE_WEB3FORMS_KEY at build time. Get a key at https://web3forms.com
+//  2. The Java contact service: set VITE_CONTACT_API_URL (used only if no Web3Forms key).
+const WEB3FORMS_KEY = import.meta.env.VITE_WEB3FORMS_KEY || '818977c2-6907-4ae5-890f-61ca5494be01'
+const USE_WEB3FORMS = !WEB3FORMS_KEY.startsWith('PASTE_')
 const ENDPOINT = import.meta.env.VITE_CONTACT_API_URL || '/api/contact'
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+
+function validate(form) {
+  const problems = {}
+  if (form.name.trim().length < 2) problems.name = 'Please give us your name.'
+  if (!EMAIL_PATTERN.test(form.email.trim())) problems.email = 'Please give us a valid email address.'
+  if (form.message.trim().length < 10) problems.message = 'Tell us a little more about what you need.'
+  return problems
+}
 
 export default function ContactPage() {
   const [form, setForm] = useState(emptyForm)
@@ -21,13 +35,57 @@ export default function ContactPage() {
     if (problems[field]) setProblems({ ...problems, [field]: undefined })
   }
 
+  const finishSent = () => {
+    setSentName(form.name.trim().split(' ')[0])
+    setForm(emptyForm)
+    setStatus('sent')
+  }
+
   const handleSubmit = async (event) => {
     event.preventDefault()
-    setStatus('sending')
     setError('')
     setProblems({})
 
+    // Bots fill every input they can see; people never see this one.
+    if (form.company.trim()) {
+      finishSent()
+      return
+    }
+
+    const found = validate(form)
+    if (Object.keys(found).length) {
+      setProblems(found)
+      setError('Please check the highlighted fields.')
+      return
+    }
+
+    setStatus('sending')
+
     try {
+      if (USE_WEB3FORMS) {
+        const response = await fetch('https://api.web3forms.com/submit', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({
+            access_key: WEB3FORMS_KEY,
+            subject: `Website enquiry from ${form.name.trim()}`,
+            from_name: "FROS'T Website",
+            name: form.name.trim(),
+            email: form.email.trim(),
+            address: form.address.trim() || '(not given)',
+            message: form.message.trim(),
+          }),
+        })
+        const result = await response.json().catch(() => ({}))
+        if (response.ok && result.success) {
+          finishSent()
+          return
+        }
+        setError('Your message did not go through. Please try again, or call or text us directly.')
+        setStatus('idle')
+        return
+      }
+
       const response = await fetch(ENDPOINT, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -36,9 +94,7 @@ export default function ContactPage() {
       const result = await response.json().catch(() => ({}))
 
       if (response.ok && result.ok) {
-        setSentName(form.name.trim().split(' ')[0])
-        setForm(emptyForm)
-        setStatus('sent')
+        finishSent()
         return
       }
 
